@@ -11,5 +11,6 @@
     <ProjectReference Include="../../src/Warehouse.Application/Warehouse.Application.csproj" />
     <ProjectReference Include="../../src/Warehouse.Desktop/Warehouse.Desktop.csproj" />
     <ProjectReference Include="../../src/Warehouse.Storage.Sqlite/Warehouse.Storage.Sqlite.csproj" />
+    <ProjectReference Include="../../src/Warehouse.Storage.Postgres/Warehouse.Storage.Postgres.csproj" />
   </ItemGroup>
 </Project>
