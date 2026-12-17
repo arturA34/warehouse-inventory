@@ -54,13 +54,13 @@ public sealed class DocumentsViewModel : OperationViewModel
         {
             if (!CanPost || document is null) return;
             var posted = documents.Post(document.Id, GetLines());
-            RefreshAfterPosting(posted, "Документ проведён.");
+            ApplySaved(posted, "Документ проведён.");
         }));
         Reverse = new Command(() => Run(() =>
         {
             if (!CanReverse || document is null) return;
             var reversed = documents.Reverse(document.Id);
-            RefreshAfterPosting(reversed, "Документ сторнирован.");
+            ApplySaved(reversed, "Документ сторнирован.");
         }));
         Run(() =>
         {
@@ -127,26 +127,37 @@ public sealed class DocumentsViewModel : OperationViewModel
 
     internal void Show(Guid documentId) => Run(() => Reload(documents.GetDocument(documentId)));
 
+    // Акты появляются в журнале, пока на соседней вкладке может быть открыт черновик.
+    internal void RefreshJournal() => Run(() => UpdateJournal(documents.List(), document?.Id));
+
     private void Reload(StockDocument? current)
     {
         Warehouses = catalog.Warehouses().OrderBy(site => site.Name).ToArray();
         Notify(nameof(Warehouses));
-        Entries = documents.List().OrderByDescending(x => x.CreatedAt).ThenBy(x => x.Id)
+        UpdateJournal(documents.List(), current?.Id);
+        if (current is not null) Open(current);
+    }
+
+    private void UpdateJournal(IEnumerable<StockDocument> items, Guid? selectedId)
+    {
+        Entries = items.OrderByDescending(x => x.CreatedAt).ThenBy(x => x.Id)
             .Select(x => new DocumentListItem(x, $"{Kinds.Single(k => k.Kind == x.Kind).Name} · № {x.Number?.ToString() ?? "—"}",
                 WarehousePath(x), StatusName(x.Status))).ToArray();
-        Set(ref selected, Entries.FirstOrDefault(x => x.Document.Id == current?.Id), nameof(Selected));
-        if (current is not null) Open(current);
+        Set(ref selected, Entries.FirstOrDefault(x => x.Document.Id == selectedId), nameof(Selected));
+    }
+
+    private DocumentMovementRow[] ReadHistory(Guid id, IEnumerable<DocumentLineDraft> lines)
+    {
+        var names = lines.ToDictionary(line => line.ProductId, line => line.Item);
+        return reports.DocumentMovements(id).Select(row => new DocumentMovementRow(
+            WarehouseName(row.Key.WarehouseId), names[row.Key.ProductId], row.Quantity, row.Value)).ToArray();
     }
 
     private void Open(StockDocument? value)
     {
         var lineDrafts = value?.Lines.Select(line =>
             new DocumentLineDraft(catalog.GetProduct(line.ProductId), line.Quantity, line.UnitCost)).ToArray() ?? [];
-        var movements = value is null || value.Status == DocumentStatus.Draft
-            ? []
-            : reports.DocumentMovements(value.Id).Select(row => new DocumentMovementRow(
-                WarehouseName(row.Key.WarehouseId), lineDrafts.Single(line => line.ProductId == row.Key.ProductId).Item,
-                row.Quantity, row.Value)).ToArray();
+        var movements = value is null || value.Status == DocumentStatus.Draft ? [] : ReadHistory(value.Id, lineDrafts);
 
         document = value;
         if (value is null) Set(ref selected, null, nameof(Selected));
@@ -156,6 +167,11 @@ public sealed class DocumentsViewModel : OperationViewModel
         Lines.Clear();
         foreach (var line in lineDrafts) Lines.Add(line);
         History = movements;
+        NotifyDocumentState();
+    }
+
+    private void NotifyDocumentState()
+    {
         Notify(nameof(Heading));
         Notify(nameof(WarehouseSummary));
         Notify(nameof(CanEditHeader));
@@ -191,15 +207,20 @@ public sealed class DocumentsViewModel : OperationViewModel
         var saved = document is { } prior
             ? documents.Edit(prior.Id, lines)
             : documents.Create(Kind!.Kind, Source!.Id, lines, IsTransfer ? Destination!.Id : null);
-        Status = "Черновик сохранён.";
-        Reload(saved);
+        ApplySaved(saved, "Черновик сохранён.");
     }
 
-    private void RefreshAfterPosting(StockDocument posted, string message)
+    private void ApplySaved(StockDocument saved, string message)
     {
+        // Запись уже зафиксирована. Даже при сбое чтения истории повторять её нельзя.
+        document = saved;
+        UpdateJournal(Entries.Select(x => x.Document).Where(x => x.Id != saved.Id).Append(saved), saved.Id);
+        NotifyDocumentState();
         Status = message;
+        if (saved.Status == DocumentStatus.Draft) return;
+        History = [];
         balancesChanged();
-        Reload(posted);
+        History = ReadHistory(saved.Id, Lines);
     }
 
     private string WarehousePath(StockDocument value) => value.DestinationId is { } target

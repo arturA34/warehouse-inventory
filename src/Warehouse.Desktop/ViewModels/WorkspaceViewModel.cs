@@ -24,7 +24,7 @@ public sealed class WorkspaceViewModel : ViewModel
             Allows(Permission.Inventory), () =>
             {
                 Catalog.RefreshBalances.Execute(null);
-                Documents.Refresh.Execute(null);
+                Documents.RefreshJournal();
             }, id =>
             {
                 Documents.Show(id);
