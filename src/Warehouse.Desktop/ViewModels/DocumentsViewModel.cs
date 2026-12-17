@@ -53,7 +53,7 @@ public sealed class DocumentsViewModel : OperationViewModel
         Post = new Command(() => Run(() =>
         {
             if (!CanPost || document is null) return;
-            var posted = documents.Post(document.Id, GetLines());
+            var posted = documents.Post(document.Id, GetLines(), document);
             ApplySaved(posted, "Документ проведён.");
         }));
         Reverse = new Command(() => Run(() =>
@@ -205,7 +205,7 @@ public sealed class DocumentsViewModel : OperationViewModel
 
         var lines = GetLines();
         var saved = document is { } prior
-            ? documents.Edit(prior.Id, lines)
+            ? documents.Edit(prior.Id, lines, prior)
             : documents.Create(Kind!.Kind, Source!.Id, lines, IsTransfer ? Destination!.Id : null);
         ApplySaved(saved, "Черновик сохранён.");
     }

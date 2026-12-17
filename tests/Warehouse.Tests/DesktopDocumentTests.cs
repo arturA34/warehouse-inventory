@@ -6,6 +6,36 @@ namespace Warehouse.Tests;
 
 public sealed class DesktopDocumentTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StaleDraftCannotReplaceAnotherUsersEdit(bool post)
+    {
+        var world = new World();
+        var draft = world.Documents.Create(DocumentKind.Receipt, world.A.Id, [new(world.P.Id, 1m, 4m)]);
+        var model = OpenWorkspace(world, "keeper").Documents;
+        model.Selected = Assert.Single(model.Entries);
+        Assert.Single(model.Lines).Quantity = 2m;
+        world.Documents.Edit(draft.Id, [new(world.P.Id, 1m, 5m)]);
+        var command = post ? model.Post : model.Save;
+
+        command.Execute(null);
+
+        Assert.Contains("изменён", model.Error);
+        Assert.True(model.CanEdit);
+        Assert.Equal(2m, Assert.Single(model.Lines).Quantity);
+        var stored = world.Documents.GetDocument(draft.Id);
+        Assert.Equal(DocumentStatus.Draft, stored.Status);
+        Assert.Equal(new DocumentLine(world.P.Id, 1m, 5m), Assert.Single(stored.Lines));
+        Assert.Empty(world.Reports.DocumentMovements(draft.Id));
+        Assert.Equal(0m, world.Stock().Quantity);
+
+        model.Refresh.Execute(null);
+        Assert.Equal(5m, Assert.Single(model.Lines).UnitCost);
+        model.Post.Execute(null);
+        Assert.Equal(5m, world.Stock().Value);
+    }
+
     [Fact]
     public void InventoryActsRefreshTheListWithoutDiscardingReceiptEdits()
     {
