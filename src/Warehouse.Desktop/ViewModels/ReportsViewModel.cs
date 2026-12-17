@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Warehouse.Application;
 using Warehouse.Domain;
 
@@ -25,6 +26,8 @@ public sealed class ReportsViewModel : OperationViewModel
     private DateTimeOffset? until;
     private bool busy;
     private ReportTable? table;
+    private PrintFormInput printFields = new();
+    private int previewRevision;
 
     internal ReportsViewModel(ReportService reports, CatalogService catalog, InventoryService inventories,
         IReportExporter exporter, PrintFormService forms, DocumentService documents)
@@ -35,6 +38,7 @@ public sealed class ReportsViewModel : OperationViewModel
         this.exporter = exporter;
         this.forms = forms;
         this.documents = documents;
+        printFields.PropertyChanged += OnPrintFieldsChanged;
         selectedReport = Choices[0];
         var today = DateTimeOffset.Now;
         var quarterMonth = (today.Month - 1) / 3 * 3 + 1;
@@ -49,8 +53,8 @@ public sealed class ReportsViewModel : OperationViewModel
         new(ReportKind.Turnover, "Обороты", ["Склад", "Товар", "Начальный остаток", "Начальная стоимость", "Поступило",
             "Стоимость поступления", "Выбыло", "Стоимость выбытия", "Конечный остаток", "Конечная стоимость"]),
         new(ReportKind.Reconciliation, "Сличительная ведомость", ["Товар", "Учёт", "Учётная стоимость", "Факт", "Разница"]),
-        new(ReportKind.DeliveryForm, "Проект ТОРГ-12", []),
-        new(ReportKind.InventoryForm, "Проект ИНВ-19", [])
+        new(ReportKind.DeliveryForm, "ТОРГ-12", []),
+        new(ReportKind.InventoryForm, "ИНВ-19", [])
     ];
 
     public IReadOnlyList<ReportWarehouse> Warehouses { get; private set; } = [];
@@ -61,10 +65,14 @@ public sealed class ReportsViewModel : OperationViewModel
     public bool HasPeriod => SelectedReport.Kind is ReportKind.Movements or ReportKind.Turnover;
     public bool HasReconciliation => SelectedReport.Kind is ReportKind.Reconciliation or ReportKind.InventoryForm;
     public bool HasDocument => SelectedReport.Kind == ReportKind.DeliveryForm;
+    public bool HasInventoryForm => SelectedReport.Kind == ReportKind.InventoryForm;
     public bool HasWarehouse => !HasReconciliation && !HasDocument;
     public bool HasTable => Table is not null;
-    public bool HasExcel => Table is { DraftPrintForm: false };
-    public IReadOnlyList<string> Details => Table?.Details ?? [];
+    public bool HasExcel => Table is { PrintForm: null };
+    public PrintFormInput PrintFields => printFields;
+    public IReadOnlyList<string> Details => Table is { } preview
+        ? [.. preview.Details, .. preview.Signatures.Select(signature => $"{signature.Label} · {signature.Name ?? "____________________"}")]
+        : [];
     public string Totals => Table?.Totals is { } total
         ? string.Join(" · ", Table.NumericColumns.Where(index => index < total.Count && total[index].Length != 0)
             .Select(index => $"{Table.Columns[index]} {total[index]}"))
@@ -77,10 +85,11 @@ public sealed class ReportsViewModel : OperationViewModel
         set
         {
             if (value is null || !Set(ref selectedReport, value)) return;
-            Table = null;
+            ResetPrintFields();
             Notify(nameof(HasPeriod));
             Notify(nameof(HasReconciliation));
             Notify(nameof(HasDocument));
+            Notify(nameof(HasInventoryForm));
             Notify(nameof(HasWarehouse));
             Notify(nameof(AvailableInventories));
             SelectInventory(SelectedInventory?.Id);
@@ -90,23 +99,35 @@ public sealed class ReportsViewModel : OperationViewModel
     public ReportWarehouse? SelectedWarehouse
     {
         get => selectedWarehouse;
-        set { if (Set(ref selectedWarehouse, value)) Table = null; }
+        set { if (Set(ref selectedWarehouse, value)) InvalidatePreview(); }
     }
 
     public ReportInventory? SelectedInventory
     {
         get => selectedInventory;
-        set { if (Set(ref selectedInventory, value)) Table = null; }
+        set
+        {
+            var previousId = selectedInventory?.Id;
+            if (!Set(ref selectedInventory, value)) return;
+            if (HasInventoryForm && previousId != value?.Id) ResetPrintFields();
+            else InvalidatePreview();
+        }
     }
 
     public ReportDocument? SelectedDocument
     {
         get => selectedDocument;
-        set { if (Set(ref selectedDocument, value)) Table = null; }
+        set
+        {
+            var previousId = selectedDocument?.Id;
+            if (!Set(ref selectedDocument, value)) return;
+            if (HasDocument && previousId != value?.Id) ResetPrintFields();
+            else InvalidatePreview();
+        }
     }
 
-    public DateTimeOffset? From { get => from; set { if (Set(ref from, value)) Table = null; } }
-    public DateTimeOffset? Until { get => until; set { if (Set(ref until, value)) Table = null; } }
+    public DateTimeOffset? From { get => from; set { if (Set(ref from, value)) InvalidatePreview(); } }
+    public DateTimeOffset? Until { get => until; set { if (Set(ref until, value)) InvalidatePreview(); } }
     public bool Busy { get => busy; private set => Set(ref busy, value); }
 
     public ReportTable? Table
@@ -151,6 +172,23 @@ public sealed class ReportsViewModel : OperationViewModel
         SelectedInventory = available.FirstOrDefault(inv => inv.Id == id) ?? available.FirstOrDefault();
     }
 
+    private void ResetPrintFields()
+    {
+        printFields.PropertyChanged -= OnPrintFieldsChanged;
+        printFields = new PrintFormInput();
+        printFields.PropertyChanged += OnPrintFieldsChanged;
+        Notify(nameof(PrintFields));
+        InvalidatePreview();
+    }
+
+    private void OnPrintFieldsChanged(object? sender, PropertyChangedEventArgs args) => InvalidatePreview();
+
+    private void InvalidatePreview()
+    {
+        previewRevision++;
+        Table = null;
+    }
+
     public Task GenerateAsync() => PerformAsync(async () =>
     {
         var choice = SelectedReport;
@@ -159,6 +197,9 @@ public sealed class ReportsViewModel : OperationViewModel
         var documentId = SelectedDocument?.Id;
         var start = From;
         var finish = Until;
+        var delivery = PrintFields.Delivery;
+        var inventory = PrintFields.Inventory;
+        var revision = previewRevision;
         var result = await Task.Run(() => choice.Kind switch
         {
             ReportKind.Balances => reports.BalanceTable(warehouseId),
@@ -167,18 +208,19 @@ public sealed class ReportsViewModel : OperationViewModel
             ReportKind.Reconciliation => reports.ReconciliationTable(inventoryId ??
                 throw new WarehouseException(ErrorCode.Validation, "Выберите ревизию."), useNames: true),
             ReportKind.DeliveryForm => forms.Delivery(documentId ??
-                throw new WarehouseException(ErrorCode.Validation, "Выберите складской документ.")),
+                throw new WarehouseException(ErrorCode.Validation, "Выберите складской документ."), delivery),
             ReportKind.InventoryForm => forms.Reconciliation(inventoryId ??
-                throw new WarehouseException(ErrorCode.Validation, "Выберите завершённую ревизию.")),
+                throw new WarehouseException(ErrorCode.Validation, "Выберите завершённую ревизию."), inventory),
             _ => throw new ArgumentOutOfRangeException(nameof(choice))
         });
-        Table = result.DraftPrintForm ? result : result with { Title = choice.Name, Columns = choice.Columns };
+        if (revision == previewRevision)
+            Table = result.PrintForm is not null ? result : result with { Title = choice.Name, Columns = choice.Columns };
     });
 
     public Task SaveAsync(ExportFormat format, Func<ReportFile, Task<bool>> write) => PerformAsync(async () =>
     {
         if (Table is not { } preview) return;
-        if (format == ExportFormat.Excel && preview.DraftPrintForm) return;
+        if (format == ExportFormat.Excel && preview.PrintForm is not null) return;
         var file = await Task.Run(() => exporter.Export(preview, format));
         if (await write(file)) Status = "Отчёт сохранён.";
     });

@@ -4,7 +4,7 @@
              x:DataType="vm:ReportsViewModel">
   <Grid RowDefinitions="*,Auto,Auto" RowSpacing="6">
     <Border Classes="panel">
-      <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="12">
+      <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" RowSpacing="10">
         <WrapPanel ItemSpacing="8" LineSpacing="8" IsEnabled="{Binding !Busy}">
           <ComboBox Width="225" ItemsSource="{Binding Choices}" SelectedItem="{Binding SelectedReport}"
                     AutomationProperties.Name="Вид отчёта">
@@ -38,12 +38,61 @@
           </StackPanel>
           <Button Content="Сформировать" Classes="accent" Click="OnGenerate" />
         </WrapPanel>
-        <ProgressBar Grid.Row="1" IsIndeterminate="True" IsVisible="{Binding Busy}" />
-        <ItemsControl Grid.Row="2" ItemsSource="{Binding Details}" />
-        <DataGrid x:Name="Preview" Grid.Row="3" IsReadOnly="True" GridLinesVisibility="Horizontal"
+        <StackPanel Grid.Row="1" IsEnabled="{Binding !Busy}">
+          <WrapPanel ItemSpacing="8" LineSpacing="8" IsVisible="{Binding HasDocument}">
+            <StackPanel Width="205" Spacing="3">
+              <TextBlock Text="Поставщик" />
+              <TextBox Text="{Binding PrintFields.Supplier}" MaxLength="240" AutomationProperties.Name="Поставщик" />
+            </StackPanel>
+            <StackPanel Width="205" Spacing="3">
+              <TextBlock Text="Получатель" />
+              <TextBox Text="{Binding PrintFields.Recipient}" MaxLength="240" AutomationProperties.Name="Получатель" />
+            </StackPanel>
+            <StackPanel Width="205" Spacing="3">
+              <TextBlock Text="Основание" />
+              <TextBox Text="{Binding PrintFields.DeliveryBasis}" MaxLength="240" AutomationProperties.Name="Основание накладной" />
+            </StackPanel>
+            <StackPanel Width="135" Spacing="3">
+              <TextBlock Text="НДС" />
+              <TextBox Text="{Binding PrintFields.Vat}" MaxLength="80" AutomationProperties.Name="НДС" />
+            </StackPanel>
+            <StackPanel Width="205" Spacing="3">
+              <TextBlock Text="Отпустил" />
+              <TextBox Text="{Binding PrintFields.ReleasedBy}" MaxLength="180" AutomationProperties.Name="Отпустил" />
+            </StackPanel>
+            <StackPanel Width="205" Spacing="3">
+              <TextBlock Text="Принял" />
+              <TextBox Text="{Binding PrintFields.AcceptedBy}" MaxLength="180" AutomationProperties.Name="Принял" />
+            </StackPanel>
+          </WrapPanel>
+          <WrapPanel ItemSpacing="8" LineSpacing="8" IsVisible="{Binding HasInventoryForm}">
+            <StackPanel Width="225" Spacing="3">
+              <TextBlock Text="Организация" />
+              <TextBox Text="{Binding PrintFields.Organization}" MaxLength="240" AutomationProperties.Name="Организация" />
+            </StackPanel>
+            <StackPanel Width="225" Spacing="3">
+              <TextBlock Text="Основание" />
+              <TextBox Text="{Binding PrintFields.InventoryBasis}" MaxLength="240" AutomationProperties.Name="Основание ревизии" />
+            </StackPanel>
+            <StackPanel Width="260" Spacing="3">
+              <TextBlock Text="Комиссия" />
+              <TextBox Text="{Binding PrintFields.Commission}" AcceptsReturn="True" TextWrapping="Wrap" Height="60"
+                       Watermark="Один участник на строку" MaxLength="800" AutomationProperties.Name="Члены комиссии" />
+            </StackPanel>
+          </WrapPanel>
+        </StackPanel>
+        <ProgressBar Grid.Row="2" IsIndeterminate="True" IsVisible="{Binding Busy}" />
+        <ScrollViewer Grid.Row="3" MaxHeight="110" IsVisible="{Binding HasTable}">
+          <ItemsControl ItemsSource="{Binding Details}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="x:String"><TextBlock Text="{Binding}" TextWrapping="Wrap" /></DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+        <DataGrid x:Name="Preview" Grid.Row="4" IsReadOnly="True" GridLinesVisibility="Horizontal"
                   HeadersVisibility="Column" HorizontalScrollBarVisibility="Auto"
                   IsVisible="{Binding HasTable}" AutomationProperties.Name="Данные отчёта" />
-        <Grid Grid.Row="4" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <Grid Grid.Row="5" ColumnDefinitions="*,Auto" ColumnSpacing="8">
           <StackPanel Spacing="4" VerticalAlignment="Center">
             <TextBlock Text="{Binding RowCount}" Classes="muted" />
             <TextBlock Text="{Binding Totals}" FontWeight="SemiBold" TextWrapping="Wrap" />
