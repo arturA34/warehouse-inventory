@@ -1,8 +1,8 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
-    <ProjectReference Include="../Warehouse.Application/Warehouse.Application.csproj" />
-    <EmbeddedResource Include="Migrations/*.sql" />
+    <ProjectReference Include="../Warehouse.Storage/Warehouse.Storage.csproj" />
+    <EmbeddedResource Include="migrations/*.sql" LogicalName="migrations.%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="Warehouse.Tests" />
   </ItemGroup>
 </Project>

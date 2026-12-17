@@ -69,6 +69,19 @@ public sealed record InventorySession
         return result;
     }
 
+    public static InventorySession Restore(Guid id, Guid warehouseId, IEnumerable<InventoryLine> lines, DateTimeOffset startedAt,
+        InventoryStatus status, DateTimeOffset? finishedAt, IReadOnlyList<Guid> adjustmentDocumentIds)
+    {
+        var inventory = new InventorySession(id, warehouseId, lines, startedAt);
+        return status switch
+        {
+            InventoryStatus.Active when finishedAt is null && adjustmentDocumentIds.Count == 0 => inventory,
+            InventoryStatus.Completed when finishedAt is { } time => inventory.Complete(adjustmentDocumentIds, time),
+            InventoryStatus.Cancelled when finishedAt is { } time && adjustmentDocumentIds.Count == 0 => inventory.Cancel(time),
+            _ => throw new WarehouseException(ErrorCode.Validation, "Invalid stored inventory status or completion details.")
+        };
+    }
+
     public InventorySession Count(Guid productId, decimal actual, decimal? surplusUnitCost = null)
     {
         Active();
