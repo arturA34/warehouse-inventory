@@ -3,13 +3,18 @@ using Warehouse.Domain;
 
 namespace Warehouse.Application;
 
+public sealed record DeliveryFormFields(string? Supplier = null, string? Recipient = null, string? Basis = null, string? Vat = null,
+    string? ReleasedBy = null, string? AcceptedBy = null);
+
+public sealed record InventoryFormFields(string? Organization = null, string? Basis = null, string? Commission = null);
+
 public sealed class PrintFormService(IUnitOfWork work, ICurrentUser user, IClock clock) : ServiceBase(work, user, clock)
 {
     public static bool CanPrintDelivery(StockDocument document) =>
         document.Status != DocumentStatus.Draft &&
         document.Kind is DocumentKind.Receipt or DocumentKind.Issue or DocumentKind.Transfer;
 
-    public ReportTable Delivery(Guid id) => Run(Permission.Read, s =>
+    public ReportTable Delivery(Guid id, DeliveryFormFields? fields = null) => Run(Permission.Read, s =>
     {
         var document = Get(s.Documents, id);
         Rules.Require(CanPrintDelivery(document), ErrorCode.InvalidState, "Выберите проведённый складской документ.");
@@ -36,15 +41,15 @@ public sealed class PrintFormService(IUnitOfWork work, ICurrentUser user, IClock
         {
             NumericColumns = [0, 4, 5, 6],
             Details = [$"Складской документ № {document.Number} от {document.PostedAt!.Value.ToLocalTime():dd.MM.yyyy} · {state}",
-                $"Склад / маршрут · {route}", "Поставщик __________________    Получатель __________________",
-                "Основание __________________    НДС __________________",
-                "Отпустил __________________    Принял __________________"],
+                $"Склад / маршрут · {route}", Field("Поставщик", fields?.Supplier), Field("Получатель", fields?.Recipient),
+                Field("Основание", fields?.Basis), Field("НДС", fields?.Vat)],
             Totals = Row("Итого", "", "", "", "", "", Number(Rules.Sum(amounts))),
-            DraftPrintForm = true
+            PrintForm = PrintFormKind.Torg12,
+            Signatures = [new("Отпустил", Name(fields?.ReleasedBy)), new("Принял", Name(fields?.AcceptedBy))]
         };
     });
 
-    public ReportTable Reconciliation(Guid id) => Run(Permission.Read, s =>
+    public ReportTable Reconciliation(Guid id, InventoryFormFields? fields = null) => Run(Permission.Read, s =>
     {
         var inventory = Get(s.Inventories, id);
         Rules.Require(inventory.Status == InventoryStatus.Completed, ErrorCode.InvalidState, "Выберите завершённую ревизию.");
@@ -74,14 +79,23 @@ public sealed class PrintFormService(IUnitOfWork work, ICurrentUser user, IClock
             NumericColumns = [0, 4, 5, 6, 7, 8, 9],
             Details = [$"Склад · {Get(s.Warehouses, inventory.WarehouseId).Name}",
                 $"Ревизия от {inventory.StartedAt.ToLocalTime():dd.MM.yyyy} · завершена {inventory.FinishedAt!.Value.ToLocalTime():dd.MM.yyyy}",
-                $"Идентификатор ревизии · {inventory.Id}",
-                "Организация __________________    Основание __________________",
-                "Комиссия __________________    Материально ответственное лицо __________________"],
+                $"Идентификатор ревизии · {inventory.Id}", Field("Организация", fields?.Organization), Field("Основание", fields?.Basis)],
             Totals = Row("Итого", "", "", "", "", "", "", Number(Rules.Sum(excessAmounts)), "", Number(Rules.Sum(shortageAmounts))),
-            DraftPrintForm = true
+            PrintForm = PrintFormKind.Inv19,
+            Signatures = InventorySignatures(fields?.Commission)
         };
     });
 
+    private static IReadOnlyList<ReportSignature> InventorySignatures(string? commission)
+    {
+        var names = commission?.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
+        return names.Length == 0
+            ? [new("Комиссия"), new("Материально ответственное лицо")]
+            : [.. names.Select(name => new ReportSignature("Член комиссии", name)), new("Материально ответственное лицо")];
+    }
+
+    private static string Field(string label, string? value) => $"{label} · {Name(value) ?? "____________________"}";
+    private static string? Name(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     private static string Number(decimal value) => value.ToString("0.############################", CultureInfo.InvariantCulture);
     private static IReadOnlyList<string> Row(params string[] cells) => Array.AsReadOnly(cells);
 }

@@ -26,8 +26,6 @@ public sealed class PdfReportExporter(LicenseType license) : IReportExporter
             page.Header().PaddingBottom(10).Column(header =>
             {
                 header.Spacing(4);
-                if (report.DraftPrintForm)
-                    header.Item().Text("ПРОЕКТ ДЛЯ СОГЛАСОВАНИЯ").FontSize(9).SemiBold().FontColor("#A32C35");
                 header.Item().Text(report.Title).FontSize(18).SemiBold();
             });
             page.Content().Column(content =>
@@ -66,6 +64,12 @@ public sealed class PdfReportExporter(LicenseType license) : IReportExporter
                     }
                 });
                 if (report.Rows.Count == 0) content.Item().Text("Нет данных за выбранный период или по заданному фильтру.");
+                foreach (var signature in report.Signatures)
+                    content.Item().EnsureSpace(24).PaddingTop(4).Row(row =>
+                    {
+                        row.RelativeItem().Text(signature.Name is { } name ? $"{signature.Label} · {name}" : signature.Label);
+                        row.ConstantItem(155).Text("Подпись __________________");
+                    });
             });
             page.Footer().AlignRight().Text(text =>
             {
@@ -76,7 +80,12 @@ public sealed class PdfReportExporter(LicenseType license) : IReportExporter
             });
         })).GeneratePdf();
 
-        var name = report.DraftPrintForm ? "Проект печатной формы.pdf" : "Складской отчёт.pdf";
+        var name = report.PrintForm switch
+        {
+            PrintFormKind.Torg12 => "ТОРГ-12.pdf",
+            PrintFormKind.Inv19 => "ИНВ-19.pdf",
+            _ => "Складской отчёт.pdf"
+        };
         return new ReportFile(name, ContentType, pdf);
     }
 }
