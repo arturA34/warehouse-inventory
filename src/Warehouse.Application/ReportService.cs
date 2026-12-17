@@ -81,10 +81,12 @@ public sealed class ReportService(IUnitOfWork work, ICurrentUser user, IClock cl
 
     public ReportTable BalanceTable(Guid? warehouseId = null)
     {
-        var rows = Balances(warehouseId).Select(x => Row(x.WarehouseName, x.Sku, x.ProductName,
+        var balances = Balances(warehouseId);
+        var rows = balances.Select(x => Row(x.WarehouseName, x.Sku, x.ProductName,
             N(x.Quantity), N(x.Value), N(x.AverageCost), N(x.Minimum))).ToArray();
-        return new("Stock balances", ["Warehouse", "SKU", "Product", "Quantity", "Value", "Average cost", "Minimum"], rows)
+        var table = new ReportTable("Stock balances", ["Warehouse", "SKU", "Product", "Quantity", "Value", "Average cost", "Minimum"], rows)
             { NumericColumns = [3, 4, 5, 6] };
+        return WithTotals(table, (4, balances.Select(x => x.Value)));
     }
 
     public ReportTable MovementTable(DateTimeOffset from, DateTimeOffset to, Guid? warehouseId = null, bool useNames = false)
@@ -95,8 +97,9 @@ public sealed class ReportService(IUnitOfWork work, ICurrentUser user, IClock cl
             names?.Warehouse(x.Key.WarehouseId) ?? x.Key.WarehouseId.ToString(),
             names?.Product(x.Key.ProductId) ?? x.Key.ProductId.ToString(),
             N(x.Quantity), N(x.Value), x.ReversesMovementId?.ToString() ?? "")).ToArray();
-        return new("Stock movements", ["Time", "Document", "Warehouse", "Product", "Quantity", "Value", "Reverses"], rows)
+        var table = new ReportTable("Stock movements", ["Time", "Document", "Warehouse", "Product", "Quantity", "Value", "Reverses"], rows)
             { NumericColumns = [4, 5] };
+        return WithTotals(table, (5, movements.Select(x => x.Value)));
     }
 
     public ReportTable TurnoverTable(DateTimeOffset from, DateTimeOffset to, Guid? warehouseId = null, bool useNames = false)
@@ -107,9 +110,11 @@ public sealed class ReportService(IUnitOfWork work, ICurrentUser user, IClock cl
             names?.Product(x.Key.ProductId) ?? x.Key.ProductId.ToString(),
             N(x.OpeningQuantity), N(x.OpeningValue), N(x.ReceivedQuantity), N(x.ReceivedValue), N(x.IssuedQuantity), N(x.IssuedValue),
             N(x.ClosingQuantity), N(x.ClosingValue))).ToArray();
-        return new("Stock turnover", ["Warehouse", "Product", "Opening quantity", "Opening value", "Received quantity",
+        var table = new ReportTable("Stock turnover", ["Warehouse", "Product", "Opening quantity", "Opening value", "Received quantity",
             "Received value", "Issued quantity", "Issued value", "Closing quantity", "Closing value"], rows)
             { NumericColumns = [2, 3, 4, 5, 6, 7, 8, 9] };
+        return WithTotals(table, (3, turnover.Select(x => x.OpeningValue)), (5, turnover.Select(x => x.ReceivedValue)),
+            (7, turnover.Select(x => x.IssuedValue)), (9, turnover.Select(x => x.ClosingValue)));
     }
 
     public ReportTable ReconciliationTable(Guid inventoryId, bool useNames = false)
@@ -119,8 +124,9 @@ public sealed class ReportService(IUnitOfWork work, ICurrentUser user, IClock cl
         var rows = inventory.Lines.Select(x => Row(names?.Product(x.ProductId) ?? x.ProductId.ToString(),
             N(x.BookQuantity), N(x.BookValue), x.ActualQuantity is { } actual ? N(actual) : "",
             x.Difference is { } difference ? N(difference) : "")).ToArray();
-        return new("Inventory reconciliation", ["Product", "Book quantity", "Book value", "Actual quantity", "Difference"], rows)
+        var table = new ReportTable("Inventory reconciliation", ["Product", "Book quantity", "Book value", "Actual quantity", "Difference"], rows)
             { NumericColumns = [1, 2, 3, 4] };
+        return WithTotals(table, (2, inventory.Lines.Select(x => x.BookValue)));
     }
 
     private ReportFile Export(ExportFormat format, Func<ReportTable> prepare)
@@ -138,6 +144,23 @@ public sealed class ReportService(IUnitOfWork work, ICurrentUser user, IClock cl
     {
         public string Warehouse(Guid id) => Warehouses.GetValueOrDefault(id) ?? id.ToString();
         public string Product(Guid id) => Products.GetValueOrDefault(id) ?? id.ToString();
+    }
+
+    // У товаров могут отличаться единицы измерения, поэтому складываем только суммы в деньгах.
+    private static ReportTable WithTotals(ReportTable table, params (int Column, IEnumerable<decimal> Values)[] amounts)
+    {
+        if (table.Rows.Count == 0) return table;
+        var totals = Enumerable.Repeat("", table.Columns.Count).ToArray();
+        totals[0] = "Итого";
+        try
+        {
+            foreach (var (column, values) in amounts) totals[column] = N(Rules.Sum(values));
+        }
+        catch (WarehouseException error) when (error.Code == ErrorCode.Validation)
+        {
+            return table with { Details = ["Не удалось точно представить итоговую сумму. Показаны отдельные строки."] };
+        }
+        return table with { Totals = Row(totals) };
     }
 
     private static string N(decimal value) => value.ToString("0.############################", CultureInfo.InvariantCulture);

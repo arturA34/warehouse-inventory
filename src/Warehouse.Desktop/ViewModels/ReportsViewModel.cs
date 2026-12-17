@@ -232,6 +232,7 @@ public sealed class ReportsViewModel : OperationViewModel
         ClearFeedback();
         try { await operation(); }
         catch (WarehouseException exception) { ShowError(exception); }
+        catch (InvalidDataException exception) { ShowDataError(exception.Message); }
         catch (Exception exception) when (IsDataError(exception)) { ShowDataError(); }
         finally { Busy = false; }
     }

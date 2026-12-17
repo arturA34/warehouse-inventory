@@ -34,14 +34,19 @@ public sealed class InventoryService(IUnitOfWork work, ICurrentUser user, IClock
         return inventory;
     });
 
-    public InventorySession Scan(Guid id, string barcode, decimal increment = 1) => Run(Permission.Inventory, s =>
-    {
-        var product = s.Products.ByBarcode(Rules.Text(barcode)) ?? throw new WarehouseException(ErrorCode.NotFound, "Unknown barcode.");
-        var inventory = Get(s.Inventories, id).Scan(product.Id, increment);
-        s.Inventories.Update(inventory);
-        Audit(s, "InventoryScanned", id);
-        return inventory;
-    });
+    public InventorySession Scan(Guid id, string barcode, decimal increment = 1) =>
+        ScanWithProduct(id, barcode, increment).Inventory;
+
+    public (InventorySession Inventory, Product Product) ScanWithProduct(Guid id, string barcode, decimal increment = 1) =>
+        Run(Permission.Inventory, s =>
+        {
+            var product = s.Products.ByBarcode(Rules.Text(barcode))
+                ?? throw new WarehouseException(ErrorCode.NotFound, "Штрихкод не найден.");
+            var inventory = Get(s.Inventories, id).Scan(product.Id, increment);
+            s.Inventories.Update(inventory);
+            Audit(s, "InventoryScanned", id);
+            return (inventory, product);
+        });
 
     public InventorySession Complete(Guid id) => Run(Permission.Inventory, s =>
     {

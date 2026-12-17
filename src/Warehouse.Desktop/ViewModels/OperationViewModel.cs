@@ -33,5 +33,5 @@ public abstract class OperationViewModel : ViewModel
     protected static bool IsDataError(Exception exception) =>
         exception is IOException or DbException or TimeoutException or UnauthorizedAccessException;
 
-    protected void ShowDataError() => Error = "Не удалось прочитать или сохранить данные.";
+    protected void ShowDataError(string message = "Не удалось прочитать или сохранить данные.") => Error = message;
 }

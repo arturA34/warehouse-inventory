@@ -19,12 +19,14 @@ public sealed class DocumentService(IUnitOfWork work, ICurrentUser user, IClock 
         });
     }
 
-    public StockDocument Edit(Guid id, IEnumerable<DocumentLine> lines)
+    public StockDocument Edit(Guid id, IEnumerable<DocumentLine> lines) => Edit(id, lines, null);
+
+    public StockDocument Edit(Guid id, IEnumerable<DocumentLine> lines, StockDocument? original)
     {
         var input = Snapshot(lines);
         return Run(Permission.ManageDocuments, s =>
         {
-            var document = Get(s.Documents, id).Edit(input());
+            var document = ApplyEdit(Get(s.Documents, id), original, input());
             ValidateReferences(s, document);
             s.Documents.Update(document);
             Audit(s, "DocumentEdited", id);
@@ -37,10 +39,22 @@ public sealed class DocumentService(IUnitOfWork work, ICurrentUser user, IClock 
 
     public StockDocument Post(Guid id) => Post(id, document => document);
 
-    public StockDocument Post(Guid id, IEnumerable<DocumentLine> lines)
+    public StockDocument Post(Guid id, IEnumerable<DocumentLine> lines) => Post(id, lines, null);
+
+    public StockDocument Post(Guid id, IEnumerable<DocumentLine> lines, StockDocument? original)
     {
         var input = Snapshot(lines);
-        return Post(id, document => document.Edit(input()));
+        return Post(id, document => ApplyEdit(document, original, input()));
+    }
+
+    private static StockDocument ApplyEdit(StockDocument stored, StockDocument? original, DocumentLine[] lines)
+    {
+        // Сравниваем с открытым черновиком внутри каждой попытки транзакции.
+        if (original is not null)
+            Rules.Require(stored.Id == original.Id && stored.Status == DocumentStatus.Draft &&
+                stored.Lines.SequenceEqual(original.Lines), ErrorCode.InvalidState,
+                "Документ изменён. Нажмите «Обновить», чтобы увидеть сохранённую версию рядом со своими правками.");
+        return stored.Edit(lines);
     }
 
     private StockDocument Post(Guid id, Func<StockDocument, StockDocument> prepare) => Run(Permission.ManageDocuments, s =>

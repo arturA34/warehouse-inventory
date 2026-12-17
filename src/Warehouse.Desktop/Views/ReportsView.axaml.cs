@@ -4,6 +4,7 @@ using Avalonia.Data;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Warehouse.Application;
+using Warehouse.Desktop.Reports;
 using Warehouse.Desktop.ViewModels;
 
 namespace Warehouse.Desktop.Views;
@@ -72,7 +73,7 @@ public sealed partial class ReportsView : UserControl
         if (provider is null || !provider.CanSave)
             throw new IOException("Сохранение файлов недоступно.");
         var extension = Path.GetExtension(file.Name);
-        var output = await provider.SaveFilePickerAsync(new FilePickerSaveOptions
+        using var output = await provider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
             Title = "Сохранить отчёт",
             SuggestedFileName = file.Name,
@@ -82,6 +83,11 @@ public sealed partial class ReportsView : UserControl
                 { Patterns = ["*" + extension], MimeTypes = [file.ContentType] }]
         });
         if (output is null) return false;
+        if (output.TryGetLocalPath() is { } path)
+        {
+            await ReportFileWriter.SaveAsync(path, target => target.WriteAsync(file.Content));
+            return true;
+        }
 
         await using var stream = await output.OpenWriteAsync();
         if (stream.CanSeek) stream.SetLength(0);
