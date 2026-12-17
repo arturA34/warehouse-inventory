@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux with PostgreSQL and SQLite
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: warehouse_test
+          POSTGRES_PASSWORD: warehouse_test
+          POSTGRES_DB: warehouse_test
+        options: >-
+          --health-cmd "pg_isready -U warehouse_test -d warehouse_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+        ports:
+          - 5432/tcp
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - run: dotnet test Warehouse.sln --configuration Release
+        env:
+          WAREHOUSE_PG: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=warehouse_test;Username=warehouse_test;Password=warehouse_test
+
+  windows:
+    name: Windows with SQLite
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - run: dotnet test Warehouse.sln --configuration Release
