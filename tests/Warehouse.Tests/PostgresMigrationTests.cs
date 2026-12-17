@@ -26,6 +26,22 @@ internal static class PostgresTestDatabase
         }
     }
 
+    public static async Task WithSchemaAsync(Func<string, Task> test)
+    {
+        var baseString = ConnectionString!;
+        var schema = "t_" + Guid.NewGuid().ToString("N");
+        Run(baseString, $"CREATE SCHEMA {schema}");
+        try
+        {
+            var builder = new NpgsqlConnectionStringBuilder(baseString) { SearchPath = schema, Pooling = false };
+            await test(builder.ConnectionString);
+        }
+        finally
+        {
+            Run(baseString, $"DROP SCHEMA {schema} CASCADE");
+        }
+    }
+
     private static void Run(string connectionString, string sql)
     {
         using var connection = new NpgsqlConnection(connectionString);

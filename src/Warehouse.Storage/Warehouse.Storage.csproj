@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../Warehouse.Application/Warehouse.Application.csproj" />
+    <InternalsVisibleTo Include="Warehouse.Storage.Sqlite" />
+    <InternalsVisibleTo Include="Warehouse.Storage.Postgres" />
+  </ItemGroup>
+</Project>
