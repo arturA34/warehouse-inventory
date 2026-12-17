@@ -140,9 +140,9 @@ public sealed class InventoryViewModel : OperationViewModel
             return new InventoryAct(id, $"{name} № {document.Number}");
         }).ToArray() ?? [];
 
+        if (data?.Status != InventoryStatus.Active || inventory?.Id != data.Id) Barcode = "";
         inventory = data;
         if (data is null) Set(ref selected, null, nameof(Selected));
-        if (data?.Status != InventoryStatus.Active) Barcode = "";
         Rows = newRows;
         Acts = newActs;
         SelectedAct = Acts.FirstOrDefault();
@@ -190,25 +190,41 @@ public sealed class InventoryViewModel : OperationViewModel
         if (!CanEnterCount || CurrentRow is not { } row) return;
         Rules.Require(Actual is not null, ErrorCode.Validation, "Введите фактическое количество. Если товара нет, введите 0.");
         var result = inventories.Count(inventory!.Id, row.Product.Id, Actual!.Value, NeedsCost ? Cost : null);
-        Reload(result, row.Product.Id);
+        ApplyCount(result, row.Product.Id);
         Status = "Факт сохранён.";
+    }
+
+    private void ApplyCount(InventorySession result, Guid productId)
+    {
+        // Используем результат записи, чтобы при каждом сканировании не читать все ревизии.
+        Entries = Entries.Select(item => item.Inventory.Id == result.Id ? item with { Inventory = result } : item).ToArray();
+        Set(ref selected, Entries.Single(item => item.Inventory.Id == result.Id), nameof(Selected));
+        Open(result, productId);
+    }
+
+    private void RequireSavedCount()
+    {
+        if (CurrentRow is not { } row) return;
+        Rules.Require(Actual == row.Line.ActualQuantity && (!NeedsCost || Cost == row.Line.SurplusUnitCost),
+            ErrorCode.Validation, "Сохраните изменения кнопкой «Сохранить факт» перед продолжением.");
     }
 
     private void ScanBarcode()
     {
         if (!CanEdit) return;
+        RequireSavedCount();
         Rules.Require(!string.IsNullOrWhiteSpace(Barcode), ErrorCode.Validation, "Введите или отсканируйте штрихкод.");
-        var product = catalog.FindByBarcode(Barcode!);
-        Rules.Require(Rows.Any(x => x.Product.Id == product.Id), ErrorCode.NotFound, "Товар не включён в эту ревизию.");
-        var result = inventories.Scan(inventory!.Id, Barcode!);
+        var (result, product) = inventories.ScanWithProduct(inventory!.Id, Barcode!);
+        productNames[product.Id] = product;
         Barcode = "";
-        Reload(result, product.Id);
+        ApplyCount(result, product.Id);
         Status = $"Добавлена 1 единица · {product.Sku}";
     }
 
     private void CompleteInventory()
     {
         if (!CanEdit) return;
+        RequireSavedCount();
         Rules.Require(inventory!.Lines.All(x => x.ActualQuantity.HasValue), ErrorCode.Validation,
             "Пересчитайте все позиции, включая позиции с нулевым фактом.");
         Rules.Require(inventory.Lines.All(x => x.BookQuantity != 0 || x.Difference <= 0 || x.SurplusUnitCost.HasValue),

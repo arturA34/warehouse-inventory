@@ -94,7 +94,7 @@ public sealed record InventorySession
         Active();
         Rules.Positive(increment);
         var line = Lines.SingleOrDefault(x => x.ProductId == productId)
-            ?? throw new WarehouseException(ErrorCode.NotFound, "Product is outside this inventory.");
+            ?? throw new WarehouseException(ErrorCode.NotFound, "Товар не включён в эту ревизию.");
         return Count(productId, Rules.Sum([line.ActualQuantity ?? 0, increment]), line.SurplusUnitCost);
     }
 
