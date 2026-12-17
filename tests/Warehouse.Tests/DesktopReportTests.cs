@@ -7,6 +7,51 @@ namespace Warehouse.Tests;
 
 public sealed class DesktopReportTests
 {
+    [Fact]
+    public async Task InterruptedSaveKeepsThePreviousWorkbookAndAllowsRetry()
+    {
+        var directory = Directory.CreateTempSubdirectory("warehouse-report-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "Остатки.xlsx");
+            var world = new World();
+            world.Receipt(2m, 4m);
+            var model = CreateReportModel(world);
+            await model.GenerateAsync();
+            async Task<bool> Save(ReportFile file)
+            {
+                await ReportFileWriter.SaveAsync(path, stream => stream.WriteAsync(file.Content));
+                return true;
+            }
+            await model.SaveAsync(ExportFormat.Excel, Save);
+            var previous = await File.ReadAllBytesAsync(path);
+            world.Receipt(1m, 4m);
+            await model.GenerateAsync();
+
+            await model.SaveAsync(ExportFormat.Excel, async file =>
+            {
+                await ReportFileWriter.SaveAsync(path, async stream =>
+                {
+                    await stream.WriteAsync(file.Content[..10]);
+                    throw new IOException("Прервана запись отчёта.");
+                });
+                return true;
+            });
+
+            Assert.NotEmpty(model.Error);
+            Assert.Empty(model.Status);
+            Assert.Equal(previous, await File.ReadAllBytesAsync(path));
+            Assert.Single(directory.GetFiles());
+            await model.SaveAsync(ExportFormat.Excel, Save);
+            Assert.Empty(model.Error);
+            Assert.NotEmpty(model.Status);
+            using var book = new XLWorkbook(path);
+            Assert.Equal(12d, book.Worksheet(1).Cell(5, 5).GetDouble());
+            Assert.Single(directory.GetFiles());
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     [Theory]
     [InlineData(ReportKind.Balances, 5, "Стоимость 8.5")]
     [InlineData(ReportKind.Movements, 6, "Стоимость 8.5")]
