@@ -81,8 +81,29 @@
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
+            <StackPanel Spacing="6" IsVisible="{Binding HasDraftConflict}">
+              <TextBlock Text="Сохранённая версия" FontWeight="SemiBold" />
+              <TextBlock Text="{Binding DraftConflict.Status}" Classes="muted" />
+              <ItemsControl ItemsSource="{Binding DraftConflict.Lines}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="vm:DocumentLineDraft">
+                    <Grid ColumnDefinitions="*,105,105,35" ColumnSpacing="8" Margin="0,0,0,4">
+                      <TextBlock Text="{Binding Item}" TextWrapping="Wrap" />
+                      <TextBlock Grid.Column="1" Text="{Binding Quantity}" />
+                      <TextBlock Grid.Column="2" Text="{Binding UnitCost}" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock Text="Сверьте сохранённые строки со своими правками выше." TextWrapping="Wrap" />
+              <WrapPanel ItemSpacing="8">
+                <Button Content="Оставить мои правки" Command="{Binding KeepDraftEdits}"
+                        IsVisible="{Binding DraftConflict.CanKeepEdits, FallbackValue=False}" />
+                <Button Content="Отбросить правки и загрузить сохранённое" Command="{Binding UseSavedVersion}" />
+              </WrapPanel>
+            </StackPanel>
             <WrapPanel ItemSpacing="8">
-              <Button Content="Сохранить черновик" Command="{Binding Save}" IsVisible="{Binding CanEdit}" />
+              <Button Content="Сохранить черновик" Command="{Binding Save}" IsVisible="{Binding CanEdit}" IsEnabled="{Binding CanSave}" />
               <Button Content="Провести" Classes="accent" Command="{Binding Post}" IsVisible="{Binding CanPost}" />
               <Button Content="Сторнировать" Command="{Binding Reverse}" IsVisible="{Binding CanReverse}" />
             </WrapPanel>

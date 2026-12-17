@@ -8,6 +8,11 @@ namespace Warehouse.Desktop.ViewModels;
 public sealed record DocumentKindChoice(DocumentKind Kind, string Name);
 public sealed record DocumentListItem(StockDocument Document, string Title, string Warehouses, string Status);
 public sealed record DocumentMovementRow(string Warehouse, string Product, decimal Quantity, decimal Value);
+public sealed record DocumentDraftConflict(StockDocument Document, string Status, IReadOnlyList<DocumentLineDraft> Lines)
+{
+    public bool CanKeepEdits => Document.Status == DocumentStatus.Draft;
+}
+
 public sealed class DocumentLineDraft(Product product, decimal? quantity = null, decimal? unitCost = null)
 {
     public string Item => $"{product.Sku} · {product.Name}";
@@ -34,6 +39,7 @@ public sealed class DocumentsViewModel : OperationViewModel
     private WarehouseSite? source;
     private WarehouseSite? destination;
     private StockDocument? document;
+    private DocumentDraftConflict? draftConflict;
 
     internal DocumentsViewModel(DocumentService documents, CatalogService catalog, ReportService reports,
         bool canManage, bool canReverse, Action balancesChanged)
@@ -45,7 +51,18 @@ public sealed class DocumentsViewModel : OperationViewModel
         CanManage = canManage;
         this.canReverse = canReverse;
         Picker = new ProductPickerViewModel(catalog);
-        Refresh = new Command(() => Run(() => Reload(document is null ? null : documents.GetDocument(document.Id))));
+        Refresh = new Command(() => Run(() => Reload(document is null ? null : documents.GetDocument(document.Id), preserveEdits: true)));
+        UseSavedVersion = new Command(() => Run(() =>
+        {
+            if (DraftConflict is { } conflict) Open(conflict.Document);
+        }));
+        KeepDraftEdits = new Command(() => Run(() =>
+        {
+            if (DraftConflict is not { CanKeepEdits: true } conflict) return;
+            document = conflict.Document;
+            DraftConflict = null;
+            Status = "Правки оставлены в редакторе. Сохраните или проведите документ.";
+        }));
         New = new Command(() => Run(() => { if (CanManage) Open(null); }));
         AddLine = new Command(() => Run(AddSelectedProduct));
         RemoveLine = new RemoveDocumentLineCommand(this);
@@ -82,7 +99,8 @@ public sealed class DocumentsViewModel : OperationViewModel
     public bool CanManage { get; }
     public bool CanEditHeader => CanManage && document is null;
     public bool CanEdit => CanManage && (document is null || document is { Status: DocumentStatus.Draft, InventoryId: null });
-    public bool CanPost => CanEdit && document is not null;
+    public bool CanSave => CanEdit && DraftConflict is null;
+    public bool CanPost => CanSave && document is not null;
     public bool CanReverse => canReverse && document is { Status: DocumentStatus.Posted };
     private DocumentKind? CurrentKind => document?.Kind ?? Kind?.Kind;
     public bool IsTransfer => CurrentKind == DocumentKind.Transfer;
@@ -90,6 +108,19 @@ public sealed class DocumentsViewModel : OperationViewModel
     public string Heading => document is null ? "Новый документ" :
         $"{Kinds.Single(x => x.Kind == document.Kind).Name} · {StatusName(document.Status)} · № {document.Number?.ToString() ?? "—"}";
     public string WarehouseSummary => document is null ? "" : WarehousePath(document);
+    public bool HasDraftConflict => DraftConflict is not null;
+
+    public DocumentDraftConflict? DraftConflict
+    {
+        get => draftConflict;
+        private set
+        {
+            if (!Set(ref draftConflict, value)) return;
+            Notify(nameof(HasDraftConflict));
+            Notify(nameof(CanSave));
+            Notify(nameof(CanPost));
+        }
+    }
 
     public IReadOnlyList<DocumentListItem> Entries { get => entries; private set => Set(ref entries, value); }
     public IReadOnlyList<DocumentMovementRow> History { get => history; private set => Set(ref history, value); }
@@ -119,6 +150,8 @@ public sealed class DocumentsViewModel : OperationViewModel
 
     public ICommand New { get; }
     public ICommand Refresh { get; }
+    public ICommand UseSavedVersion { get; }
+    public ICommand KeepDraftEdits { get; }
     public ICommand AddLine { get; }
     public ICommand RemoveLine { get; }
     public ICommand Save { get; }
@@ -130,13 +163,26 @@ public sealed class DocumentsViewModel : OperationViewModel
     // Акты появляются в журнале, пока на соседней вкладке может быть открыт черновик.
     internal void RefreshJournal() => Run(() => UpdateJournal(documents.List(), document?.Id));
 
-    private void Reload(StockDocument? current)
+    private void Reload(StockDocument? current, bool preserveEdits = false)
     {
         Warehouses = catalog.Warehouses().OrderBy(site => site.Name).ToArray();
         Notify(nameof(Warehouses));
+        var original = document;
         UpdateJournal(documents.List(), current?.Id);
-        if (current is not null) Open(current);
+        if (current is null) return;
+        if (preserveEdits && original is { Status: DocumentStatus.Draft } && CanEdit && HasUnsavedLines(original))
+        {
+            DraftConflict = current.Status != original.Status || !current.Lines.SequenceEqual(original.Lines)
+                ? new DocumentDraftConflict(current, StatusName(current.Status), ReadLines(current))
+                : null;
+            return;
+        }
+        Open(current);
     }
+
+    private bool HasUnsavedLines(StockDocument original) => Lines.Count != original.Lines.Count ||
+        Lines.Zip(original.Lines).Any(pair => pair.First.ProductId != pair.Second.ProductId ||
+            pair.First.Quantity != pair.Second.Quantity || (HasPrice && pair.First.UnitCost != pair.Second.UnitCost));
 
     private void UpdateJournal(IEnumerable<StockDocument> items, Guid? selectedId)
     {
@@ -153,13 +199,16 @@ public sealed class DocumentsViewModel : OperationViewModel
             WarehouseName(row.Key.WarehouseId), names[row.Key.ProductId], row.Quantity, row.Value)).ToArray();
     }
 
+    private DocumentLineDraft[] ReadLines(StockDocument value) => value.Lines.Select(line =>
+        new DocumentLineDraft(catalog.GetProduct(line.ProductId), line.Quantity, line.UnitCost)).ToArray();
+
     private void Open(StockDocument? value)
     {
-        var lineDrafts = value?.Lines.Select(line =>
-            new DocumentLineDraft(catalog.GetProduct(line.ProductId), line.Quantity, line.UnitCost)).ToArray() ?? [];
+        var lineDrafts = value is null ? [] : ReadLines(value);
         var movements = value is null || value.Status == DocumentStatus.Draft ? [] : ReadHistory(value.Id, lineDrafts);
 
         document = value;
+        DraftConflict = null;
         if (value is null) Set(ref selected, null, nameof(Selected));
         Kind = value is null ? Kinds[0] : Kinds.Single(x => x.Kind == value.Kind);
         Source = value is null ? Warehouses.FirstOrDefault(x => x.IsActive) : Warehouses.FirstOrDefault(x => x.Id == value.WarehouseId);
@@ -176,6 +225,7 @@ public sealed class DocumentsViewModel : OperationViewModel
         Notify(nameof(WarehouseSummary));
         Notify(nameof(CanEditHeader));
         Notify(nameof(CanEdit));
+        Notify(nameof(CanSave));
         Notify(nameof(CanPost));
         Notify(nameof(CanReverse));
         Notify(nameof(IsTransfer));
@@ -195,7 +245,7 @@ public sealed class DocumentsViewModel : OperationViewModel
 
     private void SaveDraft()
     {
-        if (!CanEdit) return;
+        if (!CanSave) return;
         if (document is null)
         {
             Rules.Require(Kind is not null && Source is { IsActive: true }, ErrorCode.Validation, "Выберите тип документа и действующий склад.");

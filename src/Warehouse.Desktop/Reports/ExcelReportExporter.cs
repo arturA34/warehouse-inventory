@@ -30,6 +30,7 @@ public sealed class ExcelReportExporter : IReportExporter
             sheet.Cell(HeaderRow, column + 1).Value = CellText(report.Columns[column]);
 
         var numeric = report.NumericColumns.ToHashSet();
+        var hasExactText = false;
         void WriteRow(int rowNumber, IReadOnlyList<string> row)
         {
             if (row.Count != report.Columns.Count) throw new InvalidDataException("Число ячеек не совпадает с заголовком.");
@@ -43,7 +44,18 @@ public sealed class ExcelReportExporter : IReportExporter
                     if (!decimal.TryParse(value, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
                         CultureInfo.InvariantCulture, out var number))
                         throw new InvalidDataException("Некорректное число в столбце отчёта.");
-                    cell.Value = number;
+                    // ClosedXML сохраняет числовую ячейку с 15 значащими цифрами.
+                    var stored = ((double)number).ToString("G15", CultureInfo.InvariantCulture);
+                    if (decimal.TryParse(stored, NumberStyles.Float, CultureInfo.InvariantCulture, out var roundTrip) &&
+                        roundTrip == number)
+                    {
+                        cell.Value = number;
+                    }
+                    else
+                    {
+                        cell.Value = value;
+                        hasExactText = true;
+                    }
                 }
                 else
                 {
@@ -57,11 +69,13 @@ public sealed class ExcelReportExporter : IReportExporter
         if (last > HeaderRow) sheet.Range(HeaderRow, 1, last, report.Columns.Count).SetAutoFilter();
         if (report.Totals is { } totals)
         {
-            WriteRow(last + 1, totals);
-            var footer = sheet.Range(last + 1, 1, last + 1, report.Columns.Count);
+            WriteRow(++last, totals);
+            var footer = sheet.Range(last, 1, last, report.Columns.Count);
             footer.Style.Font.Bold = true;
             footer.Style.Fill.BackgroundColor = headings.Style.Fill.BackgroundColor;
         }
+        if (hasExactText)
+            sheet.Cell(2, 1).Value = "Числа за пределами точности Excel сохранены как текст. Формулы могут пропускать эти ячейки.";
         foreach (var column in numeric)
             sheet.Column(column + 1).Style.NumberFormat.Format = "0.############################";
         for (var column = 1; column <= report.Columns.Count; column++)

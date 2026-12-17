@@ -53,7 +53,7 @@ public sealed class DocumentService(IUnitOfWork work, ICurrentUser user, IClock 
         if (original is not null)
             Rules.Require(stored.Id == original.Id && stored.Status == DocumentStatus.Draft &&
                 stored.Lines.SequenceEqual(original.Lines), ErrorCode.InvalidState,
-                "Черновик изменён. Сверьте свои правки с актуальной версией через «Обновить».");
+                "Документ изменён. Нажмите «Обновить», чтобы увидеть сохранённую версию рядом со своими правками.");
         return stored.Edit(lines);
     }
 

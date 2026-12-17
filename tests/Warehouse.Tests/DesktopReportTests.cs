@@ -7,6 +7,32 @@ namespace Warehouse.Tests;
 
 public sealed class DesktopReportTests
 {
+    [Theory]
+    [InlineData("9007199254740990", "3", "9007199254740993", XLDataType.Number)]
+    [InlineData("100000000000000.01", "1", "100000000000001.01", XLDataType.Text)]
+    public async Task ExcelKeepsExactValuesWhenNumericCellsWouldRoundThem(
+        string first, string second, string expected, XLDataType firstCellType)
+    {
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        var world = new World();
+        world.Receipt(1m, decimal.Parse(first, culture));
+        world.Receipt(1m, decimal.Parse(second, culture), productId: world.Q.Id);
+        var model = CreateReportModel(world);
+        await model.GenerateAsync();
+
+        Assert.Equal(expected, model.Table?.Totals?[4]);
+        var file = await CaptureExcel(model);
+        using var book = new XLWorkbook(new MemoryStream(file.Content.ToArray()));
+        var sheet = book.Worksheet(1);
+        Assert.Equal(firstCellType, sheet.Cell(4, 5).DataType);
+        if (firstCellType == XLDataType.Text) Assert.Equal(first, sheet.Cell(4, 5).GetString());
+        Assert.Equal(XLDataType.Number, sheet.Cell(5, 5).DataType);
+        Assert.Equal(XLDataType.Text, sheet.Cell(6, 5).DataType);
+        Assert.Equal(expected, sheet.Cell(6, 5).GetString());
+        Assert.Contains("сохранены как текст", sheet.Cell(2, 1).GetString());
+        Assert.Equal(5, sheet.AutoFilter.Range!.LastRow().RowNumber());
+    }
+
     [Fact]
     public async Task InterruptedSaveKeepsThePreviousWorkbookAndAllowsRetry()
     {

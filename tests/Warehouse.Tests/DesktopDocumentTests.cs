@@ -1,5 +1,10 @@
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Warehouse.Desktop.Storage;
 using Warehouse.Desktop.ViewModels;
+using Warehouse.Desktop.Views;
 using Warehouse.Domain;
 
 namespace Warehouse.Tests;
@@ -31,9 +36,74 @@ public sealed class DesktopDocumentTests
         Assert.Equal(0m, world.Stock().Quantity);
 
         model.Refresh.Execute(null);
-        Assert.Equal(5m, Assert.Single(model.Lines).UnitCost);
+        Assert.False(model.CanSave);
+        Assert.False(model.CanPost);
+        Assert.Equal(2m, Assert.Single(model.Lines).Quantity);
+        Assert.Equal(4m, Assert.Single(model.Lines).UnitCost);
+        Assert.Equal(5m, Assert.Single(Assert.IsType<DocumentDraftConflict>(model.DraftConflict).Lines).UnitCost);
+        Assert.Single(model.Lines).UnitCost = 5m;
+        model.KeepDraftEdits.Execute(null);
+        Assert.True(model.CanPost);
+        Assert.Equal(DocumentStatus.Draft, world.Documents.GetDocument(draft.Id).Status);
         model.Post.Execute(null);
-        Assert.Equal(5m, world.Stock().Value);
+        Assert.Equal(10m, world.Stock().Value);
+    }
+
+    [Fact]
+    public void RefreshKeepsUnsavedLinesUntilTheUserChoosesThePostedVersion()
+    {
+        var world = new World();
+        var draft = world.Documents.Create(DocumentKind.Receipt, world.A.Id, [new(world.P.Id, 1m, 4m)]);
+        var model = OpenWorkspace(world, "keeper").Documents;
+        model.Selected = Assert.Single(model.Entries);
+        Assert.Single(model.Lines).Quantity = 2m;
+        model.Refresh.Execute(null);
+        Assert.Null(model.DraftConflict);
+        Assert.Equal(2m, Assert.Single(model.Lines).Quantity);
+
+        world.Documents.Post(draft.Id);
+        model.Refresh.Execute(null);
+        var conflict = Assert.IsType<DocumentDraftConflict>(model.DraftConflict);
+        Assert.False(conflict.CanKeepEdits);
+        Assert.Equal(1m, Assert.Single(conflict.Lines).Quantity);
+        model.KeepDraftEdits.Execute(null);
+        Assert.Equal(2m, Assert.Single(model.Lines).Quantity);
+        Assert.False(model.CanSave);
+
+        model.UseSavedVersion.Execute(null);
+        Assert.Null(model.DraftConflict);
+        Assert.False(model.CanEdit);
+        Assert.Equal(1m, Assert.Single(model.Lines).Quantity);
+        Assert.Equal(4m, Assert.Single(model.History).Value);
+    }
+
+    [AvaloniaFact]
+    public void DocumentScreenShowsBothVersionsWhenRefreshed()
+    {
+        var world = new World();
+        var draft = world.Documents.Create(DocumentKind.Receipt, world.A.Id, [new(world.P.Id, 1m, 4m)]);
+        var model = OpenWorkspace(world, "keeper").Documents;
+        var view = new DocumentsView { DataContext = model };
+        var window = new Window { Content = view, Width = 1100, Height = 750 };
+        try
+        {
+            window.Show();
+            var journal = view.GetVisualDescendants().OfType<ListBox>().Single(x => x.ItemsSource == model.Entries);
+            journal.SelectedIndex = 0;
+            Assert.Single(model.Lines).Quantity = 2m;
+            world.Documents.Edit(draft.Id, [new(world.P.Id, 3m, 5m)]);
+            model.Refresh.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(2m, Assert.Single(model.Lines).Quantity);
+            Assert.Contains(view.GetVisualDescendants().OfType<TextBlock>(),
+                block => block.IsEffectivelyVisible && block.Text == "Сохранённая версия");
+            Assert.Contains(view.GetVisualDescendants().OfType<Button>(),
+                button => button.IsEffectivelyVisible && button.Command == model.KeepDraftEdits);
+            Assert.Contains(view.GetVisualDescendants().OfType<ItemsControl>(),
+                control => control.IsEffectivelyVisible && control.ItemsSource == model.DraftConflict?.Lines);
+        }
+        finally { window.Close(); }
     }
 
     [Fact]
