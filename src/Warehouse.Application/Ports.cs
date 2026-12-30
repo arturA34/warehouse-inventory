@@ -53,6 +53,12 @@ public interface IWarehouseSession
     IStockRepository Stock { get; }
     IAppendRepository<StockMovement> Movements { get; }
     IAppendRepository<AuditEntry> Audit { get; }
+    // In-memory sessions derive ownership from their transaction snapshot.
+    // Persistent sessions look up the unique (warehouse, product) key in the database.
+    Guid? InventoryLockOwner(StockKey key) => Inventories.All().FirstOrDefault(inventory =>
+        inventory.Status == InventoryStatus.Active && inventory.WarehouseId == key.WarehouseId &&
+        inventory.Lines.Any(line => line.ProductId == key.ProductId))?.Id;
+
     long NextDocumentNumber();
 }
 

@@ -28,6 +28,10 @@ internal sealed class SqlSession(SqlCommands sql) : IWarehouseSession
         row => new(row.GetGuid(0), row.NullableId(1), row.GetString(2), row.NullableId(3), row.Time(4)),
         audit => [audit.Id, audit.ActorId, audit.Action, audit.EntityId, audit.OccurredAt]);
 
+    public Guid? InventoryLockOwner(StockKey key) => sql.Query<Guid?>(
+        "SELECT inventory_id FROM inventory_locks WHERE warehouse_id=@p0 AND product_id=@p1",
+        row => row.GetGuid(0), key.WarehouseId, key.ProductId).SingleOrDefault();
+
     public long NextDocumentNumber() => sql.Int64("UPDATE counters SET value = value + 1 WHERE name = 'document_number' RETURNING value");
 }
 
