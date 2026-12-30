@@ -70,7 +70,7 @@ public sealed class SignInViewModel : ViewModel
                 _ => "Не удалось войти. Проверьте данные для входа."
             };
         }
-        catch (Exception exception) when (exception is DbException or IOException or TimeoutException)
+        catch (Exception exception) when (exception is DbException or IOException or TimeoutException or UnauthorizedAccessException)
         {
             Error = "Не удалось подключиться к хранилищу.";
         }

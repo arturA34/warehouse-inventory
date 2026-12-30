@@ -33,7 +33,9 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
-      - run: dotnet test Warehouse.sln --configuration Release
+      - name: Install isolated Secret Service fixture
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gnome-keyring libsecret-tools postgresql-16
+      - run: dbus-run-session -- bash tests/security/linux-ci.sh
         env:
           WAREHOUSE_PG: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=warehouse_test;Username=warehouse_test;Password=warehouse_test
           WAREHOUSE_PG_BIN: /usr/lib/postgresql/16/bin
@@ -48,3 +50,5 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet test Warehouse.sln --configuration Release
+        env:
+          WAREHOUSE_TEST_WINDOWS_VAULT: "1"

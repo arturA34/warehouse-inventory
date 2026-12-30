@@ -11,7 +11,7 @@ public sealed class App : Avalonia.Application
 {
     private readonly DesktopServices services;
 
-    public App() : this(new DesktopServices(new DemoStorage().Connect, DemoStorage.Notice)) { }
+    public App() : this(new DesktopServices(PersistentStorage.Production().Connect)) { }
 
     public App(DesktopServices services) => this.services = services;
 
