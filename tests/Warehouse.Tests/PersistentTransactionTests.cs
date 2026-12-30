@@ -5,7 +5,7 @@ using Warehouse.Storage.Sqlite;
 
 namespace Warehouse.Tests;
 
-public sealed class PersistentTransactionTests
+public sealed partial class PersistentTransactionTests
 {
     [Fact]
     public async Task Sqlite_transactions() => await WithSqlite(async (create, connect) =>
@@ -23,14 +23,14 @@ public sealed class PersistentTransactionTests
         await ConcurrentIssues(Create, forceConflictingSnapshots: true);
     });
 
-    private static async Task WithSqlite(Func<Func<IUnitOfWork>, Func<DbConnection>, Task> test)
+    private static async Task WithSqlite(Func<Func<IUnitOfWork>, Func<DbConnection>, Task> test, bool initialize = true)
     {
         var path = Path.Combine(Path.GetTempPath(), $"warehouse-{Guid.NewGuid():N}.sqlite3");
         var connectionString = new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ConnectionString;
         var work = new SqliteUnitOfWork(connectionString);
         try
         {
-            work.Initialize();
+            if (initialize) work.Initialize();
             await test(() => new SqliteUnitOfWork(connectionString), () => new SqliteConnection(connectionString));
         }
         finally { File.Delete(path); }

@@ -59,7 +59,6 @@ public abstract class ServiceBase(IUnitOfWork unitOfWork, ICurrentUser currentUs
     }
 
     protected static void Unlocked(IWarehouseSession session, StockKey key, Guid? inventoryId = null) =>
-        Rules.Require(!session.Inventories.All().Any(x => x.Status == InventoryStatus.Active && x.Id != inventoryId &&
-            x.WarehouseId == key.WarehouseId && x.Lines.Any(y => y.ProductId == key.ProductId)),
+        Rules.Require(session.InventoryLockOwner(key) is not { } owner || owner == inventoryId,
             ErrorCode.InventoryLocked, "The product is locked by an active inventory.");
 }
