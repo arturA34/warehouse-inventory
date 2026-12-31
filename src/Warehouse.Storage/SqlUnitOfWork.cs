@@ -41,11 +41,16 @@ internal sealed class SqlCommands(DbTransaction transaction, bool sqlite)
 {
     public List<T> Query<T>(string sql, Func<DbDataReader, T> read, params SqlValue[] values)
     {
+        var result = new List<T>();
+        Visit(sql, reader => result.Add(read(reader)), values);
+        return result;
+    }
+
+    public void Visit(string sql, Action<DbDataReader> visit, params SqlValue[] values)
+    {
         using var command = Create(sql, values);
         using var reader = command.ExecuteReader();
-        var result = new List<T>();
-        while (reader.Read()) result.Add(read(reader));
-        return result;
+        while (reader.Read()) visit(reader);
     }
 
     public int Execute(string sql, params SqlValue[] values)
