@@ -12,7 +12,7 @@ internal static class Program
         if (args is ["--client"]) return ClientTimings.Run();
         if (args.Length != 0)
         {
-            Console.Error.WriteLine("Использование: Warehouse.Timings [--client]");
+            Console.Error.WriteLine("Использование: Warehouse.Timings [--client | --database sqlite|postgres OUTPUT.json]");
             return 2;
         }
         CoreAsync().GetAwaiter().GetResult();

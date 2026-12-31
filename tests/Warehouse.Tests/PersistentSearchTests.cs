@@ -8,6 +8,26 @@ public sealed partial class PersistentTransactionTests
     public Task Sqlite_search_keeps_ordinal_paging_and_count() =>
         WithSqlite((create, _) => CheckSearch(create()));
 
+    [Fact]
+    public Task Sqlite_catalog_reads_committed_snapshot_during_reserved_writer() =>
+        WithSqlite((create, connect) =>
+        {
+            var fixture = new Fixture(create());
+            using var holder = (Microsoft.Data.Sqlite.SqliteConnection)connect();
+            holder.Open();
+            using var tx = holder.BeginTransaction(deferred: false);
+            using var cmd = holder.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "UPDATE products SET name='uncommitted'";
+            cmd.ExecuteNonQuery();
+            var reader = new Warehouse.Storage.Sqlite.SqliteUnitOfWork(
+                new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(holder.ConnectionString) { DefaultTimeout = 1 }.ToString());
+            var catalog = new CatalogService(reader, fixture, fixture);
+            Assert.Equal(fixture.First.Name, catalog.FindByBarcode(fixture.First.Barcode).Name);
+            Assert.Empty(catalog.Search("uncommitted").Items);
+            return Task.CompletedTask;
+        });
+
     [PostgresFact]
     public Task Postgres_search_keeps_ordinal_paging_and_count() =>
         PostgresTestDatabase.WithSchemaAsync(cs =>

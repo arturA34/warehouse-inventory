@@ -25,14 +25,17 @@ internal static class PersistentTimings
     {
         long ticks;
         public double Milliseconds => Interlocked.Read(ref ticks)*1000d/Stopwatch.Frequency;
-        public T Execute<T>(Func<IWarehouseSession,T> fn)
+        public T Execute<T>(Func<IWarehouseSession,T> fn) => Measure(() => work.Execute(fn));
+        public T Read<T>(Func<IWarehouseSession,T> fn) => Measure(() => work.Read(fn));
+        private T Measure<T>(Func<T> action)
         {
             long t=Stopwatch.GetTimestamp();
-            try { return work.Execute(fn); }
+            try { return action(); }
             finally { Interlocked.Add(ref ticks,Stopwatch.GetTimestamp()-t); }
         }
     }
-    sealed record Sample(string Scenario,int Round,double ElapsedMs,double UnitOfWorkMs,double BeforeFrameMs,long BackgroundOps,double? TargetMs);
+    sealed record QueryTime(string Statement,double Ms);
+    sealed record Sample(string Scenario,int Round,double ElapsedMs,double UnitOfWorkMs,double BeforeFrameMs,long BackgroundOps,double? TargetMs,IReadOnlyList<QueryTime> Queries);
     public static int Run(string provider,string output)
     {
         if(File.Exists(output)) throw new IOException("Choose a new results filename.");
@@ -45,6 +48,19 @@ internal static class PersistentTimings
             var session=new DesktopSession(connection);session.SignIn(a.Login,f.Password);return session.Catalog;
         }).ToArray();
         var rows=new List<Sample>(); long operations=0;
+        var activeQueries=new AsyncLocal<List<QueryTime>?>();
+        using var listener=new ActivityListener
+        {
+            ShouldListenTo=source=>source.Name=="Warehouse.Storage.Queries",
+            Sample=(ref ActivityCreationOptions<ActivityContext> _)=>activeQueries.Value==null ?
+                ActivitySamplingResult.None : ActivitySamplingResult.AllData,
+            ActivityStopped=span=>
+            {
+                if(activeQueries.Value is { } queries)
+                    lock(queries) queries.Add(new((string)span.GetTagItem("db.query.text")!,span.Duration.TotalMilliseconds));
+            }
+        };
+        ActivitySource.AddActivityListener(listener);
         var meta=new { os=RuntimeInformation.OSDescription,cpu=Environment.GetEnvironmentVariable("WAREHOUSE_BENCH_CPU")??"unreported",
             architecture=RuntimeInformation.ProcessArchitecture.ToString(),logicalCpus=Environment.ProcessorCount,
             availableMiB=GC.GetGCMemoryInfo().TotalAvailableMemoryBytes/(1024*1024),runtime=Environment.Version.ToString(),
@@ -100,10 +116,11 @@ internal static class PersistentTimings
                         {
                             async Task Timed(string what,double? target,Func<Task> action,Action verify,bool paint=true)
                             {
-                                long ops=Interlocked.Read(ref operations);double db=meter.Milliseconds;var sw=Stopwatch.StartNew();
+                                long ops=Interlocked.Read(ref operations);double db=meter.Milliseconds;
+                                var queries=new List<QueryTime>();activeQueries.Value=queries;var sw=Stopwatch.StartNew();
                                 await action();double before=sw.Elapsed.TotalMilliseconds;if(paint)await Frame(w);
-                                var elapsed=sw.Elapsed.TotalMilliseconds;verify();
-                                rows.Add(new(what,round,elapsed,meter.Milliseconds-db,before,Interlocked.Read(ref operations)-ops,target));
+                                var elapsed=sw.Elapsed.TotalMilliseconds;activeQueries.Value=null;verify();
+                                rows.Add(new(what,round,elapsed,meter.Milliseconds-db,before,Interlocked.Read(ref operations)-ops,target,queries));
                                 Save(false);
                             }
                             tabs.SelectedIndex=0;await Frame(w);
@@ -117,7 +134,7 @@ internal static class PersistentTimings
                             if(vm.Catalog.Query!=query)throw new InvalidDataException("Search input not bound.");
                             var search=VisibleButton("Найти");
                             await Timed("search",400,async ()=>{Click(search);await Dispatcher.UIThread.InvokeAsync(()=>{},DispatcherPriority.Background);},()=>
-                            {if(vm.Catalog.Products.Count!=25||!vm.Catalog.HasNextPage||!w.GetVisualDescendants().OfType<TextBlock>().Any(x=>x.IsEffectivelyVisible&&x.Text==query+"0000"))throw new InvalidDataException("Fresh SKU result not displayed.");});
+                            {if(vm.Catalog.Products.Count!=25||vm.Catalog.PageLabel!="1–25 из 10000"||!vm.Catalog.HasNextPage||!w.GetVisualDescendants().OfType<TextBlock>().Any(x=>x.IsEffectivelyVisible&&x.Text==query+"0000"))throw new InvalidDataException("Fresh SKU result not displayed.");});
                             tabs.SelectedIndex=3;vm.Reports.SelectedReport=vm.Reports.Choices.Single(x=>x.Kind==ReportKind.Turnover);
                             vm.Reports.From=TimingFixture.From;vm.Reports.Until=TimingFixture.To;
                             var prev=vm.Reports.Table;await Frame(w);

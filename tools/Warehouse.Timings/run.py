@@ -1,4 +1,4 @@
-"""Run one native desktop/DB cell from the repository root. Python 3.9+, SDK 10."""
+"""Run one native desktop/DB cell from the repository root. Python 3.10+, SDK 10."""
 import argparse
 import contextlib
 import hashlib
@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import secrets
 import shutil
 import socket
@@ -26,6 +27,8 @@ def probe(*args):
 
 
 def postgres_bin():
+    if os.environ.get("PGBIN") and Path(os.environ["PGBIN"]).is_dir():
+        return Path(os.environ["PGBIN"])
     if os.environ.get("WAREHOUSE_PG_BIN"):
         return Path(os.environ["WAREHOUSE_PG_BIN"])
     if shutil.which("initdb"):
@@ -41,8 +44,19 @@ def postgres_bin():
 def postgres():
     """Private loopback TLS cluster; never connect to an installed service or modify its data."""
     bins = postgres_bin()
-    with tempfile.TemporaryDirectory(prefix="warehouse-pg-") as root:
+    # The hosted Windows runner is elevated, but initdb/pg_ctl drop the Administrators SID.
+    # Give only the current account's own SID explicit *inheritable* rights in this fresh folder.
+    parent = os.environ.get("RUNNER_TEMP") if os.name == "nt" else None
+    with tempfile.TemporaryDirectory(prefix="warehouse-pg-", dir=parent) as root:
         base = Path(root)
+        if os.name == "nt":
+            sid = run("powershell", "-NoProfile", "-Command",
+                      "([System.Security.Principal.WindowsIdentity]::GetCurrent()).User.Value",
+                      capture_output=True, text=True).stdout.strip()
+            if not re.fullmatch(r"S-1-(?:[0-9]+-)*[0-9]+", sid):
+                raise RuntimeError("Could not resolve current Windows account SID")
+            run("icacls", base, "/inheritance:r", "/grant:r", f"*{sid}:(OI)(CI)F",
+                "*S-1-5-18:(OI)(CI)F")
         data, pw, ca = base / "data", base / "password", base / "ca.crt"
         password = secrets.token_hex(24)
         pw.write_text(password + "\n")
@@ -74,7 +88,7 @@ def postgres():
             raise
         try:
             yield (f"Host=127.0.0.1;Port={port};Database=postgres;Username=bench;Password={password};"
-                   f"SSL Mode=VerifyFull;Root Certificate={ca}")
+                   f"GSS Encryption Mode=Disable;SSL Mode=VerifyFull;Root Certificate={ca}")
         finally:
             run(bins / "pg_ctl", "-D", data, "-m", "fast", "-w", "stop")
 

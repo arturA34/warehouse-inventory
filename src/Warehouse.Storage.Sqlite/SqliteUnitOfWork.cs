@@ -12,7 +12,8 @@ public sealed class SqliteUnitOfWork : IUnitOfWork
     {
         this.connectionString = new SqliteConnectionStringBuilder(connectionString) { ForeignKeys = true }.ConnectionString;
         work = new SqlUnitOfWork(Connect, error => error is SqliteException sql &&
-            (sql.SqliteErrorCode is 5 or 6 || sql.SqliteExtendedErrorCode is 1555 or 2067), sqlite: true);
+            (sql.SqliteErrorCode is 5 or 6 || sql.SqliteExtendedErrorCode is 1555 or 2067), sqlite: true,
+            beginRead: c => ((SqliteConnection)c).BeginTransaction(System.Data.IsolationLevel.Serializable, deferred: true));
     }
 
     public void Initialize()
@@ -23,6 +24,8 @@ public sealed class SqliteUnitOfWork : IUnitOfWork
     }
 
     public T Execute<T>(Func<IWarehouseSession, T> operation) => work.Execute(operation);
+
+    public T Read<T>(Func<IWarehouseSession, T> query) => work.Read(query);
 
     private SqliteConnection Connect() => new(connectionString);
 }

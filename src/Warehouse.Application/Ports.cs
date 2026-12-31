@@ -73,6 +73,9 @@ public interface IWarehouseSession
 public interface IUnitOfWork
 {
     T Execute<T>(Func<IWarehouseSession, T> operation);
+
+    // Serializable snapshot for operations that never write. Default keeps existing adapters compatible.
+    T Read<T>(Func<IWarehouseSession, T> query) => Execute(query);
 }
 
 public sealed class ConcurrencyConflictException(string message = "Concurrent change detected.") : Exception(message);
