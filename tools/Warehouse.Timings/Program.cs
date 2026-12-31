@@ -8,10 +8,11 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is ["--database", "sqlite" or "postgres", var output]) return PersistentTimings.Run(args[1], output);
         if (args is ["--client"]) return ClientTimings.Run();
         if (args.Length != 0)
         {
-            Console.Error.WriteLine("Использование: Warehouse.Timings [--client]");
+            Console.Error.WriteLine("Использование: Warehouse.Timings [--client | --database sqlite|postgres OUTPUT.json]");
             return 2;
         }
         CoreAsync().GetAwaiter().GetResult();

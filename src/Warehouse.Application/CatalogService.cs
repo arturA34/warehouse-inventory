@@ -45,13 +45,13 @@ public sealed class CatalogService(IUnitOfWork work, ICurrentUser user, IClock c
 
     public Product GetProduct(Guid id) => Run(Permission.Read, s => Get(s.Products, id));
     public Product FindByBarcode(string barcode) => Run(Permission.Read, s =>
-        s.Products.ByBarcode(Rules.Text(barcode)) ?? throw new WarehouseException(ErrorCode.NotFound, "Barcode was not found."));
+        s.Products.ByBarcode(Rules.Text(barcode)) ?? throw new WarehouseException(ErrorCode.NotFound, "Barcode was not found."), readOnly: true);
 
     public ProductPage Search(string query = "", bool includeArchived = false, int skip = 0, int take = 50) => Run(Permission.Read, s =>
     {
         Rules.Require(query != null && skip >= 0 && take is > 0 and <= 500, ErrorCode.Validation, "Invalid search or page bounds.");
         return s.Products.Search(query!.Trim(), includeArchived, skip, take);
-    });
+    }, readOnly: true);
 
     public WarehouseSite CreateWarehouse(string name) => Run(Permission.ManageWarehouses, s =>
     {

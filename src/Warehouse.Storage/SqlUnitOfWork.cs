@@ -1,20 +1,25 @@
 using System.Data;
+using System.Diagnostics;
 using System.Data.Common;
 using System.Globalization;
 using Warehouse.Application;
 
 namespace Warehouse.Storage;
 
-internal sealed class SqlUnitOfWork(Func<DbConnection> connect, Func<DbException, bool> isConflict, bool sqlite = false) : IUnitOfWork
+internal sealed class SqlUnitOfWork(Func<DbConnection> connect, Func<DbException, bool> isConflict, bool sqlite = false,
+    Func<DbConnection, DbTransaction>? beginRead = null) : IUnitOfWork
 {
-    public T Execute<T>(Func<IWarehouseSession, T> operation)
+    public T Execute<T>(Func<IWarehouseSession, T> operation) => InTransaction(operation, readOnly: false);
+    public T Read<T>(Func<IWarehouseSession, T> operation) => InTransaction(operation, readOnly: true);
+
+    private T InTransaction<T>(Func<IWarehouseSession, T> operation, bool readOnly)
     {
         ArgumentNullException.ThrowIfNull(operation);
         try
         {
             using var connection = connect();
             connection.Open();
-            using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
+            using var transaction = readOnly && beginRead != null ? beginRead(connection) : connection.BeginTransaction(IsolationLevel.Serializable);
             var result = operation(new SqlSession(new SqlCommands(transaction, sqlite)));
             transaction.Commit();
             return result;
@@ -39,13 +44,22 @@ internal readonly record struct SqlValue(DbType Type, object? Value)
 
 internal sealed class SqlCommands(DbTransaction transaction, bool sqlite)
 {
+    private static readonly ActivitySource QuerySource = new("Warehouse.Storage.Queries");
+
     public List<T> Query<T>(string sql, Func<DbDataReader, T> read, params SqlValue[] values)
     {
+        var result = new List<T>();
+        Visit(sql, reader => result.Add(read(reader)), values);
+        return result;
+    }
+
+    public void Visit(string sql, Action<DbDataReader> visit, params SqlValue[] values)
+    {
+        using var activity = QuerySource.StartActivity("read");
+        activity?.SetTag("db.query.text", sql); // Parameterized statement, never parameter values.
         using var command = Create(sql, values);
         using var reader = command.ExecuteReader();
-        var result = new List<T>();
-        while (reader.Read()) result.Add(read(reader));
-        return result;
+        while (reader.Read()) visit(reader);
     }
 
     public int Execute(string sql, params SqlValue[] values)

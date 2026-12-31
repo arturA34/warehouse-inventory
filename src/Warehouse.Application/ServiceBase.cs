@@ -7,19 +7,19 @@ public abstract class ServiceBase(IUnitOfWork unitOfWork, ICurrentUser currentUs
     protected IClock Clock { get; } = clock;
     protected Guid? ActorId => currentUser.UserId;
 
-    protected T Run<T>(Permission permission, Func<IWarehouseSession, T> operation) => Transaction(session =>
+    protected T Run<T>(Permission permission, Func<IWarehouseSession, T> operation, bool readOnly = false) => Transaction(session =>
     {
         var actor = currentUser.UserId is { } id ? session.Users.Find(id) : null;
         Rules.Require(actor != null && actor.IsEnabled && !actor.IsLocked && AccessPolicy.Allows(actor.Role, permission),
             ErrorCode.Forbidden, "This operation is not permitted.");
         return operation(session);
-    });
+    }, readOnly);
 
-    protected T Transaction<T>(Func<IWarehouseSession, T> operation)
+    protected T Transaction<T>(Func<IWarehouseSession, T> operation, bool readOnly = false)
     {
         for (var attempt = 0; ; attempt++)
         {
-            try { return unitOfWork.Execute(operation); }
+            try { return readOnly ? unitOfWork.Read(operation) : unitOfWork.Execute(operation); }
             catch (ConcurrencyConflictException) when (attempt < 2) { }
             catch (ConcurrencyConflictException) { throw new WarehouseException(ErrorCode.Concurrency, "The operation conflicted three times. Try again."); }
         }

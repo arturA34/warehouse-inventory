@@ -76,17 +76,29 @@ internal sealed class SqlProducts(SqlCommands sql) : SqlRepository<Product>(sql,
     row => new Product(row.GetGuid(0), row.GetString(1), row.GetString(3), row.GetString(4), row.GetString(5), row.GetBoolean(6)),
     product => [product.Id, product.Sku, SqlRepository.Key(product.Sku), product.Barcode, product.Name, product.Unit, product.IsActive]), IProductRepository
 {
+    private readonly SqlCommands store = sql;
+
     public Product? BySku(string sku) => Find(" WHERE sku_key=@p0", SqlRepository.Key(sku));
     public Product? ByBarcode(string barcode) => Find(" WHERE barcode=@p0", barcode);
 
     public ProductPage Search(string query, bool includeArchived, int skip, int take)
     {
-        var matches = All().Where(product => (includeArchived || product.IsActive) &&
-            (product.Sku.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-             product.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-             product.Barcode.Contains(query, StringComparison.Ordinal)))
-            .OrderBy(product => product.Sku, StringComparer.Ordinal).ThenBy(product => product.Id).ToArray();
-        return new ProductPage(matches.Skip(skip).Take(take).ToArray(), matches.Length);
+        // Keep .NET ordinal Unicode semantics; backend collations differ (including Cyrillic).
+        // Filter while reading, before parsing IDs or constructing products for nonmatches.
+        var matches = new List<Product>();
+        store.Visit("SELECT id,sku,barcode,name,unit,is_active FROM products" +
+            (includeArchived ? "" : " WHERE is_active"), row =>
+        {
+            var sku = row.GetString(1);
+            var barcode = row.GetString(2);
+            var name = row.GetString(3);
+            if (sku.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                barcode.Contains(query, StringComparison.Ordinal))
+                matches.Add(new Product(row.GetGuid(0), sku, barcode, name, row.GetString(4), row.GetBoolean(5)));
+        });
+        var page = matches.OrderBy(p => p.Sku, StringComparer.Ordinal).ThenBy(p => p.Id).Skip(skip).Take(take).ToArray();
+        return new ProductPage(page, matches.Count);
     }
 }
 
